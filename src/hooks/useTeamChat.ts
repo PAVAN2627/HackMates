@@ -3,6 +3,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { db, COLLECTIONS } from '@/lib/firebase';
 import { collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, Timestamp, doc, getDoc } from 'firebase/firestore';
 
+import { TeamChatAttachment } from '@/types';
+
 export interface TeamChatMessage {
   id: string;
   teamId: string;
@@ -13,6 +15,7 @@ export interface TeamChatMessage {
   authorAvatar?: string | null;
   createdAt: Date;
   edited?: boolean;
+  attachments?: TeamChatAttachment[];
 }
 
 interface ProfileCache {
@@ -117,8 +120,10 @@ export function useTeamChat(hackathonId: string, teamId: string) {
     // Enrich messages
     return messagesData.map(message => ({
       ...message,
-      authorName: profileMap[message.authorId]?.name || 'Unknown',
-      authorAvatar: profileMap[message.authorId]?.avatar || null,
+      authorName: (profileMap[message.authorId]?.name && profileMap[message.authorId]?.name !== 'Unknown')
+        ? profileMap[message.authorId].name
+        : (message.authorName || 'Teammate'),
+      authorAvatar: profileMap[message.authorId]?.avatar || message.authorAvatar || null,
     }));
   }, [getProfile]);
 
@@ -205,18 +210,49 @@ export function useTeamChat(hackathonId: string, teamId: string) {
     }
   }, [enrichMessagesWithProfiles]);
 
-  const sendMessage = async (content: string) => {
-    if (!user || !content.trim()) return;
+  const sendMessage = async (content: string, attachments?: TeamChatAttachment[]) => {
+    if (!user || (!content.trim() && (!attachments || attachments.length === 0))) return;
+
+    const safeHackathonId = hackathonId || '';
+    const safeTeamId = teamId || '';
+
+    if (!safeHackathonId || !safeTeamId) {
+      console.error('Missing hackathonId or teamId for team chat message', { hackathonId, teamId });
+      throw new Error('Unable to send message: Missing hackathon or team ID');
+    }
 
     try {
-      await addDoc(collection(db, COLLECTIONS.TEAM_CHAT), {
-        hackathonId,
-        teamId,
+      // Sanitize attachment objects to ensure Firestore does not receive undefined values
+      const sanitizedAttachments = attachments && attachments.length > 0
+        ? attachments.map(att => {
+            const clean: Record<string, any> = { type: att.type };
+            if (att.name !== undefined) clean.name = att.name;
+            if (att.url !== undefined) clean.url = att.url;
+            if (att.data !== undefined) clean.data = att.data;
+            if (att.size !== undefined) clean.size = att.size;
+            return clean;
+          })
+        : undefined;
+
+      const authorName = profile?.name || user.displayName || user.email?.split('@')[0] || 'Teammate';
+      const authorAvatar = profile?.avatar || user.photoURL || null;
+
+      const docData: any = {
+        hackathonId: safeHackathonId,
+        teamId: safeTeamId,
         content: content.trim(),
         authorId: user.uid,
+        authorName,
+        authorAvatar,
         createdAt: Timestamp.now(),
         edited: false,
-      });
+      };
+
+      if (sanitizedAttachments && sanitizedAttachments.length > 0) {
+        docData.attachments = sanitizedAttachments;
+      }
+
+      await addDoc(collection(db, COLLECTIONS.TEAM_CHAT), docData);
     } catch (error) {
       console.error('Error sending team chat message:', error);
       throw error;

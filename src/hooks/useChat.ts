@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db, COLLECTIONS } from '@/lib/firebase';
-import { collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, Timestamp, doc, getDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, Timestamp, doc, getDoc } from 'firebase/firestore';
+import { TeamChatAttachment } from '@/types';
 
 export interface ChatMessage {
   id: string;
@@ -12,6 +13,7 @@ export interface ChatMessage {
   createdAt: Date;
   authorName?: string;
   authorAvatar?: string | null;
+  attachments?: TeamChatAttachment[];
   edited?: boolean;
   editedAt?: Date;
 }
@@ -118,8 +120,8 @@ export function useChat(hackathonId: string) {
     // Enrich messages
     return messagesData.map(message => ({
       ...message,
-      authorName: profileMap[message.authorId]?.name || 'Unknown',
-      authorAvatar: profileMap[message.authorId]?.avatar || null,
+      authorName: message.authorName || profileMap[message.authorId]?.name || 'Unknown',
+      authorAvatar: message.authorAvatar !== undefined ? message.authorAvatar : (profileMap[message.authorId]?.avatar || null),
     }));
   }, [getProfile]);
 
@@ -142,6 +144,7 @@ export function useChat(hackathonId: string) {
           messagesData.push({
             id: docSnap.id,
             ...data,
+            attachments: Array.isArray(data.attachments) ? data.attachments : [],
             createdAt: data.createdAt?.toDate?.() || new Date(),
             editedAt: data.editedAt?.toDate?.() || null,
           });
@@ -176,25 +179,51 @@ export function useChat(hackathonId: string) {
     }
   }, [enrichMessagesWithProfiles]);
 
-  const addMessage = async (content: string, messageType: 'text' | 'image' | 'link' = 'text') => {
+  const addMessage = async (
+    content: string, 
+    messageType: 'text' | 'image' | 'link' = 'text',
+    attachments?: TeamChatAttachment[]
+  ) => {
     if (!user) throw new Error('Must be logged in');
+    if (!hackathonId) throw new Error('Invalid hackathon ID');
 
     try {
-      await addDoc(collection(db, COLLECTIONS.HACKATHON_CHAT), {
-        hackathonId,
-        content,
-        authorId: user.uid,
-        messageType,
-        createdAt: Timestamp.now(),
+      const sanitizedAttachments = (attachments || []).map(att => {
+        const clean: any = { type: att.type };
+        if (att.data) clean.data = att.data;
+        if (att.url) clean.url = att.url;
+        if (att.title) clean.title = att.title;
+        if (att.content) clean.content = att.content;
+        if (att.name) clean.name = att.name;
+        if (att.size !== undefined) clean.size = att.size;
+        return clean;
       });
+
+      const messageDoc: any = {
+        hackathonId,
+        content: (content || '').trim(),
+        authorId: user.uid,
+        messageType: sanitizedAttachments.length > 0 && !content.trim() 
+          ? (sanitizedAttachments[0].type === 'image' ? 'image' : 'link') 
+          : messageType,
+        createdAt: Timestamp.now(),
+        authorName: profile?.name || user.displayName || 'Unknown',
+        authorAvatar: profile?.avatar || user.photoURL || null,
+      };
+
+      if (sanitizedAttachments.length > 0) {
+        messageDoc.attachments = sanitizedAttachments;
+      }
+
+      await addDoc(collection(db, COLLECTIONS.HACKATHON_CHAT), messageDoc);
     } catch (error) {
       console.error('Error sending message:', error);
       throw error;
     }
   };
 
-  const sendMessage = async (content: string) => {
-    return addMessage(content, 'text');
+  const sendMessage = async (content: string, attachments?: TeamChatAttachment[]) => {
+    return addMessage(content, 'text', attachments);
   };
 
   const deleteMessage = async (messageId: string) => {

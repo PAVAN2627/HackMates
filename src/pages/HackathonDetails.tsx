@@ -34,6 +34,11 @@ import { TeamManagement } from '@/components/hackathon/TeamManagement';
 import { UserProfileModal } from '@/components/UserProfileModal';
 import { AvatarUpload } from '@/components/AvatarUpload';
 import { TeamFeedbackModal } from '@/components/TeamFeedbackModal';
+import { WhatsAppTeamChatDrawer } from '@/components/team/WhatsAppTeamChatDrawer';
+import { TeamTaskManager } from '@/components/team/TeamTaskManager';
+import { TeamProjectSetupModal } from '@/components/team/TeamProjectSetupModal';
+import { MessageSquare, Settings2, Github, Globe, ExternalLink } from 'lucide-react';
+import { TeamChatAttachment } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHackathon, useHackathons } from '@/hooks/useHackathons';
 import { useAnnouncements } from '@/hooks/useAnnouncements';
@@ -57,7 +62,21 @@ export default function HackathonDetails() {
   const { messages, loading: chatLoading, sendMessage, editMessage, deleteMessage } = useChat(id || '');
   const { getProfileById, profiles } = useProfiles();
   const { submitFeedback } = useTeamFeedback();
-  const { getUserTeam, isUserInAnyTeam, addMemberToTeam, removeMemberFromTeam, removeNonTeamMembers, leaveTeam, deleteTeam, createTeam, markTeamCompleted } = useTeams();
+  const { 
+    getUserTeam, 
+    isUserInAnyTeam, 
+    addMemberToTeam, 
+    removeMemberFromTeam, 
+    removeNonTeamMembers, 
+    leaveTeam, 
+    deleteTeam, 
+    createTeam, 
+    markTeamCompleted,
+    addTaskToTeam,
+    updateTaskInTeam,
+    deleteTaskFromTeam,
+    updateTeamProject,
+  } = useTeams();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalUser, setProfileModalUser] = useState<{ id: string; name: string } | null>(null);
   const [imageModalOpen, setImageModalOpen] = useState(false);
@@ -69,6 +88,14 @@ export default function HackathonDetails() {
   const [deleteTeamDialogOpen, setDeleteTeamDialogOpen] = useState(false);
   const [teamToDelete, setTeamToDelete] = useState<{ id: string; name: string; memberCount: number } | null>(null);
   const [deletingTeam, setDeletingTeam] = useState(false);
+
+  // WhatsApp Team Chat Drawer State
+  const [teamChatDrawerOpen, setTeamChatDrawerOpen] = useState(false);
+  const [activeChatTeam, setActiveChatTeam] = useState<import('@/types').HackathonTeam | null>(null);
+
+  // Project Setup Modal State
+  const [projectSetupModalOpen, setProjectSetupModalOpen] = useState(false);
+  const [projectSetupTeam, setProjectSetupTeam] = useState<import('@/types').HackathonTeam | null>(null);
   // Confirm dialogs (replacing native confirm())
   const [confirmDeleteHackathon, setConfirmDeleteHackathon] = useState(false);
   const [confirmRemoveNonTeam, setConfirmRemoveNonTeam] = useState(false);
@@ -236,9 +263,9 @@ export default function HackathonDetails() {
     }
   };
 
-  const handleSendMessage = async (content: string) => {
+  const handleSendMessage = async (content: string, attachments?: TeamChatAttachment[]) => {
     try {
-      await sendMessage(content);
+      await sendMessage(content, attachments);
     } catch (error) {
       toast.error('Failed to send message');
     }
@@ -759,105 +786,203 @@ export default function HackathonDetails() {
                     <div
                       key={team.id}
                       className={cn(
-                        'p-4 rounded-lg border transition-all',
+                        'p-5 rounded-xl border transition-all space-y-4',
                         isMemberOfThisTeam
-                          ? 'bg-green-500/5 border-green-500/30'
-                          : 'bg-muted/50 border-border'
+                          ? 'bg-gradient-to-br from-green-500/5 via-background to-primary/5 border-green-500/30 shadow-sm'
+                          : 'bg-muted/40 border-border'
                       )}
                     >
-                      {/* Team name + badges */}
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="font-semibold text-base">{team.name}</h4>
-                          {isMemberOfThisTeam && (
-                            <Badge className="bg-green-500 text-white text-xs">Your Team</Badge>
-                          )}
-                          {isLeaderOfThisTeam && (
-                            <Badge variant="outline" className="text-xs gap-1">
-                              <Crown className="h-3 w-3 text-yellow-500" /> Leader
-                            </Badge>
-                          )}
-                          {team.isTeamLocked && (
-                            <Badge variant="outline" className="text-xs bg-yellow-500/10 border-yellow-500/30 text-yellow-600">
-                              🔒 Locked
-                            </Badge>
+                      {/* Team header + action bar */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="font-bold text-lg">{team.name}</h4>
+                            {isMemberOfThisTeam && (
+                              <Badge className="bg-green-500 text-white text-xs">Your Team</Badge>
+                            )}
+                            {isLeaderOfThisTeam && (
+                              <Badge variant="outline" className="text-xs gap-1 border-yellow-500/40 text-yellow-600 dark:text-yellow-400">
+                                <Crown className="h-3 w-3 text-yellow-500" /> Leader
+                              </Badge>
+                            )}
+                            {team.projectDomain && (
+                              <Badge variant="outline" className="text-xs bg-primary/10 border-primary/30 text-primary">
+                                {team.projectDomain}
+                              </Badge>
+                            )}
+                            {team.isTeamLocked && (
+                              <Badge variant="outline" className="text-xs bg-yellow-500/10 border-yellow-500/30 text-yellow-600">
+                                🔒 Locked
+                              </Badge>
+                            )}
+                          </div>
+                          {team.projectTitle && (
+                            <p className="text-xs text-muted-foreground">
+                              Project: <span className="font-semibold text-foreground">{team.projectTitle}</span>
+                            </p>
                           )}
                         </div>
-                        {isCreatorOrAdmin && hackathon.status === 'open' && (
-                          <Button
-                            variant="ghost" size="sm"
-                            onClick={() => openDeleteTeamDialog(team)}
-                            className="h-7 px-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                        {/* Team leader can mark their team as completed */}
-                        {isLeaderOfThisTeam && (team as any).status !== 'completed' && hackathon.status !== 'completed' && (
-                          <Button
-                            variant="outline" size="sm"
-                            className="h-7 px-2 text-xs gap-1 border-green-400 text-green-600 hover:bg-green-50 dark:hover:bg-green-950"
-                            onClick={async () => {
-                              if (!confirm('Mark this team as completed? Members will be able to rate each other.')) return;
-                              await markTeamCompleted(hackathon.id, team.id, hackathon.teams || []);
-                            }}
-                          >
-                            <Trophy className="h-3 w-3" /> Mark Complete
-                          </Button>
-                        )}
-                        {(team as any).status === 'completed' && (
-                          <Badge className="text-xs bg-green-500/20 text-green-600 border-green-400">
-                            ✓ Completed
-                          </Badge>
-                        )}
+
+                        {/* Top Action Buttons for this team */}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {/* WhatsApp Team Chat Button - Available for all members of the team */}
+                          {isMemberOfThisTeam && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setActiveChatTeam(team);
+                                setTeamChatDrawerOpen(true);
+                              }}
+                              className="gap-1.5 h-8 text-xs bg-green-600 hover:bg-green-700 text-white shadow-sm"
+                            >
+                              <div className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              Open Team Chat
+                            </Button>
+                          )}
+
+                          {/* Configure Project Button - Team Leader or Members */}
+                          {isMemberOfThisTeam && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setProjectSetupTeam(team);
+                                setProjectSetupModalOpen(true);
+                              }}
+                              className="gap-1.5 h-8 text-xs"
+                            >
+                              <Settings2 className="h-3.5 w-3.5" />
+                              Project Settings
+                            </Button>
+                          )}
+
+                          {/* Leader mark completed */}
+                          {isLeaderOfThisTeam && (team as any).status !== 'completed' && hackathon.status !== 'completed' && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 px-2.5 text-xs gap-1 border-green-400 text-green-600 hover:bg-green-50 dark:hover:bg-green-950"
+                              onClick={async () => {
+                                if (!confirm('Mark this team as completed? Members will be able to rate each other.')) return;
+                                await markTeamCompleted(hackathon.id, team.id, hackathon.teams || []);
+                              }}
+                            >
+                              <Trophy className="h-3.5 w-3.5" /> Mark Complete
+                            </Button>
+                          )}
+
+                          {isCreatorOrAdmin && hackathon.status === 'open' && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openDeleteTeamDialog(team)}
+                              className="h-8 px-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
 
-                      {/* Members chips */}
-                      <div className="flex flex-wrap gap-2 mb-3">
-                        {team.memberIds?.map(memberId => {
-                          const p = getProfileById(memberId);
-                          const isLeader = memberId === team.leaderId;
-                          const committed = (team.committedMemberIds || []).includes(memberId);
-                          const canRemove = isLeaderOfThisTeam && !isLeader; // Leader can always remove misbehaving members
-                          return (
-                            <div
-                              key={memberId}
-                              className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-background border text-xs hover:border-primary/50 group"
-                            >
-                              <span
-                                className="flex items-center gap-1.5 cursor-pointer"
-                                onClick={() => handleProfileClick(memberId, p?.name || 'User')}
-                              >
-                                <AvatarUpload currentAvatar={p?.avatar || null} userName={p?.name || '?'} userGender={p?.gender as any} size="sm" editable={false} />
-                                <span>{memberId === user?.uid ? 'You' : p?.name || 'Unknown'}</span>
-                                {isLeader && <Crown className="h-3 w-3 text-yellow-500" />}
-                                {committed && <CheckCircle className="h-3 w-3 text-green-500" />}
-                              </span>
-                              {canRemove && (
-                                <button
-                                  className="ml-1 text-muted-foreground hover:text-red-500 transition-colors"
-                                  title="Remove from team"
-                                  onClick={async () => {
-                                    setConfirmRemoveMember({
-                                      teamId: team.id,
-                                      memberId,
-                                      memberName: p?.name || 'this member',
-                                    });
-                                  }}
+                      {/* Project Overview Card (Tech Stack & Links) */}
+                      {(team.projectDescription || (team.techStack && team.techStack.length > 0) || team.repoUrl || team.demoUrl) && (
+                        <div className="p-3 bg-card/70 rounded-lg border border-border/70 space-y-2 text-xs">
+                          {team.projectDescription && (
+                            <p className="text-muted-foreground leading-relaxed">
+                              {team.projectDescription}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            {/* Tech stack badges */}
+                            {team.techStack && team.techStack.length > 0 && (
+                              <div className="flex flex-wrap gap-1 items-center">
+                                <span className="text-[11px] text-muted-foreground font-medium mr-1">Stack:</span>
+                                {team.techStack.map(tech => (
+                                  <Badge key={tech} variant="secondary" className="text-[10px] py-0 px-2">
+                                    {tech}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Repo & Demo links */}
+                            <div className="flex items-center gap-2">
+                              {team.repoUrl && (
+                                <a
+                                  href={team.repoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="flex items-center gap-1 text-primary hover:underline font-medium"
                                 >
-                                  <X className="h-3 w-3" />
-                                </button>
+                                  <Github className="h-3.5 w-3.5" /> Code Repo
+                                </a>
+                              )}
+                              {team.demoUrl && (
+                                <a
+                                  href={team.demoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="flex items-center gap-1 text-primary hover:underline font-medium"
+                                >
+                                  <Globe className="h-3.5 w-3.5" /> Live Demo
+                                </a>
                               )}
                             </div>
-                          );
-                        })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Members chips */}
+                      <div>
+                        <p className="text-xs font-semibold text-muted-foreground mb-2">Team Members ({team.memberIds?.length || 0}):</p>
+                        <div className="flex flex-wrap gap-2">
+                          {team.memberIds?.map(memberId => {
+                            const p = getProfileById(memberId);
+                            const isLeader = memberId === team.leaderId;
+                            const committed = (team.committedMemberIds || []).includes(memberId);
+                            const canRemove = isLeaderOfThisTeam && !isLeader;
+                            return (
+                              <div
+                                key={memberId}
+                                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background border text-xs hover:border-primary/50 group shadow-2xs"
+                              >
+                                <span
+                                  className="flex items-center gap-1.5 cursor-pointer"
+                                  onClick={() => handleProfileClick(memberId, p?.name || 'User')}
+                                >
+                                  <AvatarUpload currentAvatar={p?.avatar || null} userName={p?.name || '?'} userGender={p?.gender as any} size="sm" editable={false} />
+                                  <span className="font-medium">{memberId === user?.uid ? 'You' : p?.name || 'Unknown'}</span>
+                                  {isLeader && <Crown className="h-3 w-3 text-yellow-500" />}
+                                  {committed && <CheckCircle className="h-3 w-3 text-green-500" />}
+                                </span>
+                                {canRemove && (
+                                  <button
+                                    className="ml-1 text-muted-foreground hover:text-red-500 transition-colors"
+                                    title="Remove from team"
+                                    onClick={async () => {
+                                      setConfirmRemoveMember({
+                                        teamId: team.id,
+                                        memberId,
+                                        memberName: p?.name || 'this member',
+                                      });
+                                    }}
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {/* Invite section — team leader only */}
                       {isLeaderOfThisTeam && hackathon.status === 'open' && !team.isTeamLocked && (
-                        <div className="mb-3 border rounded-lg p-3 bg-muted/30">
+                        <div className="border rounded-lg p-3 bg-muted/30">
                           <p className="text-xs font-medium mb-2 flex items-center gap-1">
-                            <UserPlus className="h-3.5 w-3.5" /> Add Members
+                            <UserPlus className="h-3.5 w-3.5" /> Add Members to Team
                           </p>
                           <div className="relative mb-2">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -919,7 +1044,6 @@ export default function HackathonDetails() {
                                       disabled={invitingMemberId === candidate.uid}
                                       onClick={async () => {
                                         setInvitingMemberId(candidate.uid);
-                                        // First join them to hackathon, then add to team
                                         await addMemberToTeam(hackathon.id, hackathon.title, team.id, team.name, candidate.uid, profiles.find(p => p.uid === user?.uid)?.name || 'Team Leader', hackathon.teams || []);
                                         setInvitingMemberId(null);
                                       }}
@@ -937,6 +1061,20 @@ export default function HackathonDetails() {
                               {memberSearch.trim() ? 'No users match your search' : 'No available users to invite'}
                             </p>
                           )}
+                        </div>
+                      )}
+
+                      {/* ── ADVANCED TASK MANAGEMENT & TRACKING SECTION ────── */}
+                      {isMemberOfThisTeam && (
+                        <div className="pt-4 border-t border-border">
+                          <TeamTaskManager
+                            team={team}
+                            isLeader={isLeaderOfThisTeam}
+                            onAddTask={(task) => addTaskToTeam(hackathon?.id || id || '', team.id, task, hackathon?.teams || [])}
+                            onUpdateTask={(taskId, updates) => updateTaskInTeam(hackathon?.id || id || '', team.id, taskId, updates, hackathon?.teams || [])}
+                            onDeleteTask={(taskId) => deleteTaskFromTeam(hackathon?.id || id || '', team.id, taskId, hackathon?.teams || [])}
+                            onProfileClick={handleProfileClick}
+                          />
                         </div>
                       )}
 
@@ -1413,7 +1551,7 @@ export default function HackathonDetails() {
                 Cancel
               </Button>
               <Button 
-                variant="destructive"
+                variant="destructive" 
                 onClick={handleDeleteTeam}
                 disabled={deletingTeam}
                 className="gap-1"
@@ -1425,6 +1563,45 @@ export default function HackathonDetails() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* WhatsApp-Style Team Chat Drawer */}
+      {activeChatTeam && (
+        <WhatsAppTeamChatDrawer
+          open={teamChatDrawerOpen}
+          onOpenChange={(open) => {
+            setTeamChatDrawerOpen(open);
+            if (!open) setActiveChatTeam(null);
+          }}
+          hackathonId={hackathon?.id || id || ''}
+          teamId={activeChatTeam.id}
+          teamName={activeChatTeam.name}
+          teamLeaderId={activeChatTeam.leaderId}
+          teamMemberIds={activeChatTeam.memberIds}
+          onProfileClick={handleProfileClick}
+        />
+      )}
+
+      {/* Project Setup / Domain Modal */}
+      {projectSetupTeam && (
+        <TeamProjectSetupModal
+          open={projectSetupModalOpen}
+          onOpenChange={(open) => {
+            setProjectSetupModalOpen(open);
+            if (!open) setProjectSetupTeam(null);
+          }}
+          team={projectSetupTeam}
+          isLeader={projectSetupTeam.leaderId === user?.uid}
+          onSave={async (projectData) => {
+            if (!hackathon) return false;
+            return await updateTeamProject(
+              hackathon.id,
+              projectSetupTeam.id,
+              projectData,
+              hackathon.teams || []
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

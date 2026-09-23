@@ -1,51 +1,42 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Users, Trophy, Lock, FileText, Code, MessageSquare, Send, X, Search, UserPlus, Crown } from 'lucide-react';
+import { 
+  ArrowLeft, 
+  Users, 
+  Trophy, 
+  MessageSquare, 
+  X, 
+  Search, 
+  UserPlus, 
+  Crown, 
+  Settings2, 
+  Github, 
+  Globe, 
+  CheckCircle,
+  Sparkles
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/AuthContext';
 import { db, COLLECTIONS } from '@/lib/firebase';
-import { collection, getDocs, doc, updateDoc, addDoc, serverTimestamp, query, where, onSnapshot, deleteDoc, getDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, updateDoc, getDoc } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { Hackathon, HackathonTeam } from '@/types';
 import { AvatarUpload } from '@/components/AvatarUpload';
 import { useProfiles } from '@/hooks/useProfiles';
-import { MessageContextMenu } from '@/components/MessageContextMenu';
+import { useTeams } from '@/hooks/useTeams';
 import { sendTeamAdditionEmail, sendTeamRemovalEmail } from '@/lib/emailService';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-
-// Tech stack options for selection
-const TECH_STACK_OPTIONS = [
-  // Frontend
-  'React', 'Vue.js', 'Angular', 'Next.js', 'Svelte', 'HTML/CSS', 'Tailwind CSS', 'Bootstrap',
-  // Backend
-  'Node.js', 'Express.js', 'Python', 'Django', 'Flask', 'FastAPI', 'Java', 'Spring Boot', 
-  'Go', 'Rust', 'Ruby', 'Rails', 'PHP', 'Laravel', '.NET', 'C#',
-  // Mobile
-  'React Native', 'Flutter', 'Swift', 'Kotlin', 'Android', 'iOS',
-  // Database
-  'MongoDB', 'PostgreSQL', 'MySQL', 'Firebase', 'Supabase', 'Redis', 'SQLite',
-  // Cloud & DevOps
-  'AWS', 'Google Cloud', 'Azure', 'Docker', 'Kubernetes', 'Vercel', 'Netlify',
-  // AI/ML
-  'TensorFlow', 'PyTorch', 'OpenAI API', 'LangChain', 'Hugging Face', 'scikit-learn',
-  // Other
-  'GraphQL', 'REST API', 'WebSocket', 'Blockchain', 'Web3', 'Solidity', 'TypeScript', 'JavaScript'
-];
+import { TeamTaskManager } from '@/components/team/TeamTaskManager';
+import { TeamProjectSetupModal } from '@/components/team/TeamProjectSetupModal';
+import { WhatsAppTeamChatDrawer } from '@/components/team/WhatsAppTeamChatDrawer';
+import { TeamChatSection } from '@/components/hackathon/TeamChatSection';
+import { useTeamChat } from '@/hooks/useTeamChat';
 
 interface TeamDetailsData extends HackathonTeam {
   hackathonId: string;
   hackathonName: string;
-}
-
-interface TeamMessage {
-  id: string;
-  userId: string;
-  userName: string;
-  userAvatar?: string;
-  content: string;
-  timestamp: Date;
 }
 
 export default function TeamDetails() {
@@ -53,273 +44,66 @@ export default function TeamDetails() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { getProfileById, profiles } = useProfiles();
+  const { addTaskToTeam, updateTaskInTeam, deleteTaskFromTeam, updateTeamProject } = useTeams();
   
   const [team, setTeam] = useState<TeamDetailsData | null>(null);
   const [hackathon, setHackathon] = useState<Hackathon | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isEditing, setIsEditing] = useState(false);
-  const [messages, setMessages] = useState<TeamMessage[]>([]);
-  const [messageText, setMessageText] = useState('');
-  const [sendingMessage, setSendingMessage] = useState(false);
-  const [loadingMessages, setLoadingMessages] = useState(true);
-  const [contextMenu, setContextMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
-  const [techStackSearch, setTechStackSearch] = useState('');
+
+  // Modals & Drawers
+  const [projectSetupOpen, setProjectSetupOpen] = useState(false);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
   const [removingMember, setRemovingMember] = useState<string | null>(null);
   const [invitingMember, setInvitingMember] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null); // memberId
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const chatContainerRef = useRef<HTMLDivElement>(null);
-  const profileCacheRef = useRef<{ [userId: string]: { avatar: string; name: string; timestamp: number } }>({});
-  const [editedProject, setEditedProject] = useState({
-    title: '',
-    description: '',
-    techStack: [] as string[],
-  });
+
+  // Team chat messages hook
+  const { messages, sendMessage, editMessage, deleteMessage, loading: chatLoading } = useTeamChat(
+    hackathonId || '', 
+    teamId || ''
+  );
 
   useEffect(() => {
+    window.scrollTo(0, 0);
     loadTeamDetails();
   }, [hackathonId, teamId]);
 
-  useEffect(() => {
-    if (team) {
-      loadMessages();
-    }
-  }, [team]);
-
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
-
-  const scrollToBottom = () => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
-    }
-  };
-
-  const loadTeamDetails = async () => {
+  const loadTeamDetails = async (silent = false) => {
     if (!hackathonId || !teamId) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
 
     try {
-      setLoading(true);
-      const hackathonsRef = collection(db, COLLECTIONS.HACKATHONS);
-      const snapshot = await getDocs(hackathonsRef);
+      if (!silent) setLoading(true);
+      const hackathonRef = doc(db, COLLECTIONS.HACKATHONS, hackathonId);
+      const snap = await getDoc(hackathonRef);
       
-      let foundHackathon: Hackathon | null = null;
-      let foundTeam: TeamDetailsData | null = null;
+      if (snap.exists()) {
+        const foundHackathon = { id: snap.id, ...snap.data() } as Hackathon;
+        const foundTeam = (foundHackathon.teams || []).find(t => t.id === teamId);
 
-      snapshot.forEach(doc => {
-        if (doc.id === hackathonId) {
-          foundHackathon = doc.data() as Hackathon;
-          
-          if (foundHackathon.teams) {
-            const team = foundHackathon.teams.find(t => t.id === teamId);
-            if (team) {
-              foundTeam = {
-                ...team,
-                hackathonId: doc.id,
-                hackathonName: foundHackathon.title,
-              };
-            }
-          }
+        if (foundTeam) {
+          setTeam({
+            ...foundTeam,
+            hackathonId: snap.id,
+            hackathonName: foundHackathon.title,
+          });
+          setHackathon(foundHackathon);
+        } else {
+          toast.error('Team not found');
+          navigate('/teams');
         }
-      });
-
-      if (foundTeam) {
-        setTeam(foundTeam);
-        setHackathon(foundHackathon);
-        setEditedProject({
-          title: foundTeam.projectTitle || '',
-          description: foundTeam.projectDescription || '',
-          techStack: foundTeam.techStack || [],
-        });
       } else {
-        toast.error('Team not found');
+        toast.error('Hackathon not found');
         navigate('/teams');
       }
     } catch (error) {
       console.error('Error loading team details:', error);
-      toast.error('Failed to load team details');
+      if (!silent) toast.error('Failed to load team details');
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadMessages = async () => {
-    if (!hackathonId || !teamId) return;
-
-    try {
-      setLoadingMessages(true);
-      const messagesRef = collection(db, `${COLLECTIONS.HACKATHONS}/${hackathonId}/teamChat_${teamId}`);
-      
-      const unsubscribe = onSnapshot(messagesRef, async (snapshot) => {
-        const loadedMessages: TeamMessage[] = [];
-        
-        for (const docSnap of snapshot.docs) {
-          const data = docSnap.data();
-          
-          // Always fetch avatar from Firestore profile (like general chat does)
-          let userAvatar = '';
-          let userName = data.userName || 'Unknown User';
-          
-          if (data.userId) {
-            // Check cache first (with TTL)
-            const cached = profileCacheRef.current[data.userId];
-            const now = Date.now();
-            const CACHE_TTL = 60 * 1000; // 1 minute cache
-            
-            if (cached && cached.timestamp && (now - cached.timestamp) < CACHE_TTL) {
-              userAvatar = cached.avatar || '';
-              userName = cached.name || userName;
-            } else {
-              // Fetch from Firestore for fresh data
-              try {
-                const profileDoc = await getDoc(doc(db, COLLECTIONS.USERS, data.userId));
-                if (profileDoc.exists()) {
-                  const profileData = profileDoc.data();
-                  userAvatar = profileData?.avatar || '';
-                  userName = profileData?.name || userName;
-                  // Cache with timestamp
-                  profileCacheRef.current[data.userId] = {
-                    avatar: userAvatar,
-                    name: userName,
-                    timestamp: now
-                  };
-                }
-              } catch (error) {
-                console.warn('Failed to load profile for user:', data.userId, error);
-              }
-            }
-          }
-          
-          loadedMessages.push({
-            id: docSnap.id,
-            userId: data.userId,
-            userName: userName,
-            userAvatar: userAvatar || undefined,
-            content: data.content,
-            timestamp: data.timestamp?.toDate?.() || new Date(),
-          });
-        }
-        
-        // Sort by timestamp ascending
-        loadedMessages.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-        setMessages(loadedMessages);
-        setLoadingMessages(false);
-      });
-
-      return unsubscribe;
-    } catch (error) {
-      console.error('Error loading messages:', error);
-      setLoadingMessages(false);
-    }
-  };
-
-  const handleSendMessage = async () => {
-    if (!messageText.trim() || !user || !hackathonId || !teamId) {
-      toast.error('Unable to send message');
-      return;
-    }
-
-    setSendingMessage(true);
-    try {
-      // Always fetch fresh avatar from Firestore (like general chat does)
-      let userAvatar = '';
-      let userName = user.displayName || 'Unknown User';
-      
-      try {
-        const userDoc = await getDoc(doc(db, COLLECTIONS.USERS, user.uid));
-        if (userDoc.exists()) {
-          const profileData = userDoc.data();
-          userAvatar = profileData?.avatar || '';
-          userName = profileData?.name || userName;
-          // Update cache
-          const now = Date.now();
-          profileCacheRef.current[user.uid] = {
-            avatar: userAvatar,
-            name: userName,
-            timestamp: now
-          };
-        }
-      } catch (error) {
-        console.warn('Failed to fetch user profile:', error);
-      }
-      
-      const messagesRef = collection(db, `${COLLECTIONS.HACKATHONS}/${hackathonId}/teamChat_${teamId}`);
-      await addDoc(messagesRef, {
-        userId: user.uid,
-        userName: userName,
-        userAvatar: userAvatar,
-        content: messageText,
-        timestamp: serverTimestamp(),
-      });
-      setMessageText('');
-    } catch (error) {
-      console.error('Error sending message:', error);
-      toast.error('Failed to send message');
-    } finally {
-      setSendingMessage(false);
-    }
-  };
-
-  const handleSaveProject = async () => {
-    if (!hackathonId || !teamId || !hackathon) return;
-
-    try {
-      const hackathonRef = doc(db, COLLECTIONS.HACKATHONS, hackathonId);
-      const updatedTeams = hackathon.teams?.map(t => 
-        t.id === teamId 
-          ? {
-              ...t,
-              projectTitle: editedProject.title,
-              projectDescription: editedProject.description,
-              techStack: editedProject.techStack,
-            }
-          : t
-      );
-
-      await updateDoc(hackathonRef, { teams: updatedTeams });
-      setIsEditing(false);
-      toast.success('Project details updated!');
-      loadTeamDetails();
-    } catch (error) {
-      console.error('Error saving project:', error);
-      toast.error('Failed to save project details');
-    }
-  };
-
-  const handleEditMessage = async (messageId: string, newContent: string) => {
-    if (!hackathonId || !teamId) return;
-
-    try {
-      const messageRef = doc(db, `${COLLECTIONS.HACKATHONS}/${hackathonId}/teamChat_${teamId}`, messageId);
-      await updateDoc(messageRef, {
-        content: newContent,
-        edited: true,
-        editedAt: serverTimestamp(),
-      });
-      toast.success('Message updated');
-    } catch (error) {
-      console.error('Error editing message:', error);
-      toast.error('Failed to edit message');
-      throw error;
-    }
-  };
-
-  const handleDeleteMessage = async (messageId: string) => {
-    if (!hackathonId || !teamId) return;
-
-    try {
-      const messageRef = doc(db, `${COLLECTIONS.HACKATHONS}/${hackathonId}/teamChat_${teamId}`, messageId);
-      await deleteDoc(messageRef);
-      toast.success('Message deleted');
-    } catch (error) {
-      console.error('Error deleting message:', error);
-      toast.error('Failed to delete message');
-      throw error;
+      if (!silent) setLoading(false);
     }
   };
 
@@ -327,7 +111,6 @@ export default function TeamDetails() {
     if (!hackathonId || !teamId || !hackathon || !team) return;
     setRemovingMember(memberId);
     try {
-      // Fetch fresh hackathon data from Firestore
       const hackathonRef = doc(db, COLLECTIONS.HACKATHONS, hackathonId);
       const freshSnap = await getDoc(hackathonRef);
       const freshTeams = freshSnap.exists() ? (freshSnap.data().teams || []) : hackathon.teams || [];
@@ -338,21 +121,6 @@ export default function TeamDetails() {
           : t
       );
       await updateDoc(hackathonRef, { teams: updatedTeams });
-
-      // Fetch member email directly from Firestore (don't rely on profiles hook)
-      const leaderDoc = await getDoc(doc(db, COLLECTIONS.USERS, user!.uid));
-      const leaderName = leaderDoc.exists() ? leaderDoc.data().name : 'Team Leader';
-      const memberDoc = await getDoc(doc(db, COLLECTIONS.USERS, memberId));
-      if (memberDoc.exists()) {
-        const memberData = memberDoc.data();
-        if (memberData.email) {
-          sendTeamRemovalEmail(
-            memberData.email, memberData.name,
-            hackathon.title, team.name,
-            leaderName, hackathonId
-          ).catch(() => {});
-        }
-      }
 
       setTeam(prev => prev ? { ...prev, memberIds: prev.memberIds.filter(id => id !== memberId) } : prev);
       toast.success('Member removed');
@@ -378,26 +146,9 @@ export default function TeamDetails() {
       );
       await updateDoc(hackathonRef, { teams: updatedTeams });
 
-      // Fetch emails directly from Firestore
-      const leaderDoc = await getDoc(doc(db, COLLECTIONS.USERS, user!.uid));
-      const leaderName = leaderDoc.exists() ? leaderDoc.data().name : 'Team Leader';
-      const candidateDoc = await getDoc(doc(db, COLLECTIONS.USERS, candidateId));
-      let candidateName = 'Member';
-      if (candidateDoc.exists()) {
-        const candidateData = candidateDoc.data();
-        candidateName = candidateData.name;
-        if (candidateData.email) {
-          sendTeamAdditionEmail(
-            candidateData.email, candidateData.name,
-            hackathon.title, team.name,
-            leaderName, hackathonId
-          ).catch(() => {});
-        }
-      }
-
       setTeam(prev => prev ? { ...prev, memberIds: [...prev.memberIds, candidateId] } : prev);
       setMemberSearch('');
-      toast.success(`${candidateName} invited!`);
+      toast.success('Member invited to team!');
     } catch {
       toast.error('Failed to invite member');
     } finally {
@@ -416,7 +167,7 @@ export default function TeamDetails() {
           Back to Teams
         </Button>
         <div className="flex items-center justify-center py-12">
-          <div className="animate-pulse text-primary">Loading team details...</div>
+          <div className="animate-pulse text-primary font-medium">Loading team details...</div>
         </div>
       </div>
     );
@@ -438,463 +189,321 @@ export default function TeamDetails() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-5xl mx-auto">
       {/* Back Button */}
-      <Button variant="ghost" onClick={() => navigate('/teams')} className="gap-2">
+      <Button variant="ghost" onClick={() => navigate(`/hackathons/${hackathonId}?tab=teams`)} className="gap-2">
         <ArrowLeft className="h-4 w-4" />
-        Back to Teams
+        Back to Hackathon
       </Button>
 
-      {/* Header */}
-      <div className="glass rounded-xl p-6">
-        <div className="flex items-start justify-between mb-4">
-          <div>
-            <p className="text-sm text-muted-foreground mb-1">{hackathon.title}</p>
-            <h1 className="text-4xl font-bold">{team.name}</h1>
-          </div>
-          <Badge className="bg-primary">
-            {isTeamLeader ? 'Leader' : 'Member'}
-          </Badge>
-        </div>
-        <p className="text-muted-foreground">
-          {team.memberIds?.length || 0} members • Led by{' '}
-          {team.memberIds?.find(id => id === team.leaderId) ? 'You' : 'Team Member'}
-        </p>
-      </div>
-
-      {/* Two Column Layout */}
-      <div className="space-y-6">
-        {/* Project Details */}
-        <div className="glass rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <FileText className="h-5 w-5 text-primary" />
-              <h2 className="text-lg font-bold">Project</h2>
+      {/* ── Main Header ───────────────────────────────────────────────────── */}
+      <div className="glass rounded-xl p-6 border border-border bg-gradient-to-br from-background via-background to-primary/5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-primary uppercase tracking-wider">{hackathon.title}</p>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-3xl font-extrabold">{team.name}</h1>
+              {isTeamMember && <Badge className="bg-green-500 text-white text-xs">Your Team</Badge>}
+              {isTeamLeader && (
+                <Badge variant="outline" className="text-xs gap-1 border-yellow-500/40 text-yellow-600 dark:text-yellow-400">
+                  <Crown className="h-3.5 w-3.5 text-yellow-500" /> Team Leader
+                </Badge>
+              )}
+              {team.projectDomain && (
+                <Badge variant="outline" className="text-xs bg-primary/10 border-primary/30 text-primary">
+                  {team.projectDomain}
+                </Badge>
+              )}
             </div>
-            {isTeamLeader && !isEditing && (
-              <Button size="sm" variant="outline" onClick={() => setIsEditing(true)}>
-                Edit
+            <p className="text-xs text-muted-foreground mt-1">
+              {team.memberIds?.length || 0} members • Private workspace & task dashboard
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Open WhatsApp Team Chat Button */}
+            <Button
+              onClick={() => setChatDrawerOpen(true)}
+              className="gap-2 bg-green-600 hover:bg-green-700 text-white shadow-sm"
+            >
+              <div className="h-2 w-2 rounded-full bg-white animate-pulse" />
+              <MessageSquare className="h-4 w-4" />
+              Open Team Chat
+            </Button>
+
+            {/* Project Setup Button */}
+            {isTeamMember && (
+              <Button
+                variant="outline"
+                onClick={() => setProjectSetupOpen(true)}
+                className="gap-1.5"
+              >
+                <Settings2 className="h-4 w-4" />
+                Project Settings
               </Button>
             )}
           </div>
+        </div>
+      </div>
 
-          {isEditing ? (
-            <div className="space-y-4">
-              <div>
-                <label className="text-sm font-medium block mb-2">Project Title</label>
-                <Input
-                  placeholder="Enter project title"
-                  value={editedProject.title}
-                  onChange={(e) => setEditedProject({ ...editedProject, title: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="text-sm font-medium block mb-2">Description</label>
-                <textarea
-                  placeholder="Enter project description"
-                  value={editedProject.description}
-                  onChange={(e) => setEditedProject({ ...editedProject, description: e.target.value })}
-                  className="w-full px-3 py-2 rounded-md border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-                  rows={4}
-                />
-              </div>
-
-              <div>
-                <label className="text-sm font-semibold block mb-2">Tech Stack</label>
-                <p className="text-sm text-muted-foreground mb-3">Click to select technologies for your project</p>
-                
-                {/* Selected Tech Stack */}
-                <div className="flex flex-wrap gap-2 mb-3 min-h-[40px] p-3 border rounded-md bg-background">
-                  {editedProject.techStack.length > 0 ? (
-                    editedProject.techStack.map(tech => (
-                      <Badge 
-                        key={tech} 
-                        variant="default" 
-                        className="cursor-pointer hover:bg-destructive py-1.5 px-3 text-sm"
-                        onClick={() => setEditedProject({
-                          ...editedProject,
-                          techStack: editedProject.techStack.filter(t => t !== tech)
-                        })}
-                      >
-                        {tech} <X className="h-3 w-3 ml-1" />
-                      </Badge>
-                    ))
-                  ) : (
-                    <span className="text-sm text-muted-foreground italic">Click below to add technologies...</span>
-                  )}
-                </div>
-                
-                {/* Search and Select */}
-                <Input
-                  placeholder="🔍 Search technologies (e.g., React, Python, MongoDB)..."
-                  value={techStackSearch}
-                  onChange={(e) => setTechStackSearch(e.target.value)}
-                  className="mb-3"
-                />
-                
-                {/* Tech Stack Options */}
-                <div className="max-h-48 overflow-y-auto border rounded-md p-3 bg-muted/30">
-                  <div className="flex flex-wrap gap-2">
-                    {TECH_STACK_OPTIONS
-                      .filter(tech => 
-                        tech.toLowerCase().includes(techStackSearch.toLowerCase()) &&
-                        !editedProject.techStack.includes(tech)
-                      )
-                      .map(tech => (
-                        <Badge
-                          key={tech}
-                          variant="outline"
-                          className="cursor-pointer hover:bg-primary hover:text-primary-foreground transition-colors py-1.5 px-3"
-                          onClick={() => setEditedProject({
-                            ...editedProject,
-                            techStack: [...editedProject.techStack, tech]
-                          })}
-                        >
-                          + {tech}
-                        </Badge>
-                      ))
-                    }
-                    {TECH_STACK_OPTIONS.filter(tech => 
-                      tech.toLowerCase().includes(techStackSearch.toLowerCase()) &&
-                      !editedProject.techStack.includes(tech)
-                    ).length === 0 && (
-                      <span className="text-sm text-muted-foreground">
-                        No matching technologies. Try a different search.
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <Button onClick={handleSaveProject} className="flex-1">
-                  Save Changes
-                </Button>
-                <Button variant="outline" onClick={() => setIsEditing(false)} className="flex-1">
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {editedProject.title ? (
-                <div>
-                  <h3 className="font-semibold text-lg mb-2">{editedProject.title}</h3>
-                  {editedProject.description && (
-                    <p className="text-muted-foreground mb-4">{editedProject.description}</p>
-                  )}
-                </div>
-              ) : (
-                <p className="text-muted-foreground">No project title set yet</p>
-              )}
-
-              {editedProject.techStack && editedProject.techStack.length > 0 && (
-                <div>
-                  <p className="text-sm font-semibold text-muted-foreground mb-2">Tech Stack</p>
-                  <div className="flex flex-wrap gap-2">
-                    {editedProject.techStack.map(tech => (
-                      <Badge key={tech} variant="outline">
-                        {tech}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+      {/* ── Project Overview Card ─────────────────────────────────────────── */}
+      <div className="glass rounded-xl p-5 border border-border space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary" />
+            {team.projectTitle || 'Project Title (Not Set)'}
+          </h2>
+          {isTeamLeader && (
+            <Button size="sm" variant="ghost" className="h-7 text-xs gap-1" onClick={() => setProjectSetupOpen(true)}>
+              <Settings2 className="h-3.5 w-3.5" /> Edit
+            </Button>
           )}
         </div>
 
-        {/* Team Members */}
-        <div className="glass rounded-xl p-4">
-          <div className="flex items-center gap-2 mb-4">
-            <Users className="h-5 w-5 text-primary" />
-            <h2 className="text-lg font-bold">Team Members</h2>
+        {team.projectDescription ? (
+          <p className="text-sm text-muted-foreground whitespace-pre-wrap leading-relaxed">
+            {team.projectDescription}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground italic">
+            No project description set yet. Click Project Settings to add details.
+          </p>
+        )}
+
+        {/* Tech stack & links row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/60">
+          <div className="flex flex-wrap gap-1.5 items-center">
+            <span className="text-xs text-muted-foreground font-medium mr-1">Tech Stack:</span>
+            {team.techStack && team.techStack.length > 0 ? (
+              team.techStack.map(tech => (
+                <Badge key={tech} variant="secondary" className="text-xs py-0.5 px-2">
+                  {tech}
+                </Badge>
+              ))
+            ) : (
+              <span className="text-xs text-muted-foreground italic">None added</span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-            {team.memberIds?.map(memberId => {
-              const memberProfile = getProfileById(memberId);
-              const isLeader = memberId === team.leaderId;
-              const isCurrentUser = memberId === user?.uid;
-              const hasCommitted = hackathon?.committedMembers?.includes(memberId) || false;
+          <div className="flex items-center gap-3">
+            {team.repoUrl && (
+              <a
+                href={team.repoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 text-xs text-primary hover:underline font-medium"
+              >
+                <Github className="h-4 w-4" /> GitHub Repo
+              </a>
+            )}
+            {team.demoUrl && (
+              <a
+                href={team.demoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 text-xs text-primary hover:underline font-medium"
+              >
+                <Globe className="h-4 w-4" /> Live Demo
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
 
-              return (
+      {/* ── Team Members Row ──────────────────────────────────────────────── */}
+      <div className="glass rounded-xl p-5 border border-border">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Users className="h-5 w-5 text-primary" />
+            <h3 className="text-base font-bold">Team Members</h3>
+            <Badge variant="outline" className="text-xs">{team.memberIds?.length || 0}</Badge>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-4">
+          {team.memberIds?.map(memberId => {
+            const memberProfile = getProfileById(memberId);
+            const isLeader = memberId === team.leaderId;
+            const isCurrentUser = memberId === user?.uid;
+            const hasCommitted = hackathon?.committedMembers?.includes(memberId) || false;
+
+            return (
+              <div
+                key={memberId}
+                className="flex items-center justify-between p-3 bg-muted/40 rounded-lg border border-border"
+              >
                 <div
-                  key={memberId}
-                  className="flex items-center justify-between p-3 bg-muted/50 rounded-lg border border-border"
+                  className="flex items-center gap-2.5 flex-1 cursor-pointer hover:opacity-80 min-w-0"
+                  onClick={() => { if (!isCurrentUser) navigate(`/profile/${memberId}`); }}
                 >
-                  <div
-                    className="flex items-center gap-3 flex-1 cursor-pointer hover:opacity-80 min-w-0"
-                    onClick={() => { if (!isCurrentUser) navigate(`/profile/${memberId}`); }}
-                  >
-                    <AvatarUpload
-                      currentAvatar={memberProfile?.avatar || null}
-                      userName={memberProfile?.name || 'Unknown'}
-                      userGender={memberProfile?.gender as any}
-                      size="sm"
-                      editable={false}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-sm truncate flex items-center gap-1">
-                        {isCurrentUser ? '👤 Me' : memberProfile?.name || 'Unknown User'}
-                        {isLeader && <Crown className="h-3 w-3 text-yellow-500 flex-shrink-0" />}
-                      </p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {memberProfile?.college || 'Unknown College'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-                    <Badge variant={hasCommitted ? 'default' : 'secondary'} className="text-xs py-0">
-                      {hasCommitted ? '✓' : '○'}
-                    </Badge>
-                    {isTeamLeader && !isLeader && (
-                      <button
-                        className="ml-1 p-1 rounded text-muted-foreground hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
-                        title="Remove from team"
-                        disabled={removingMember === memberId}
-                        onClick={() => setConfirmRemove(memberId)}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                  <AvatarUpload
+                    currentAvatar={memberProfile?.avatar || null}
+                    userName={memberProfile?.name || 'Unknown'}
+                    userGender={memberProfile?.gender as any}
+                    size="sm"
+                    editable={false}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-xs truncate flex items-center gap-1">
+                      {isCurrentUser ? 'You' : memberProfile?.name || 'Teammate'}
+                      {isLeader && <Crown className="h-3 w-3 text-yellow-500 flex-shrink-0" />}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {memberProfile?.college || 'Teammate'}
+                    </p>
                   </div>
                 </div>
-              );
-            })}
-          </div>
 
-          {/* Find Members — leader only */}
-          {isTeamLeader && (
-            <div className="border rounded-lg p-3 bg-muted/30 space-y-2">
-              <p className="text-sm font-medium flex items-center gap-1.5">
-                <UserPlus className="h-4 w-4" /> Find Members
-              </p>
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                <Input
-                  placeholder="Search by name or skill..."
-                  value={memberSearch}
-                  onChange={e => setMemberSearch(e.target.value)}
-                  className="pl-8 h-8 text-sm"
-                />
-              </div>
-              <div className="max-h-48 overflow-y-auto space-y-1">
-                {profiles
-                  .filter(p =>
-                    p.uid !== user?.uid &&
-                    !team.memberIds.includes(p.uid) &&
-                    (memberSearch === '' ||
-                      p.name.toLowerCase().includes(memberSearch.toLowerCase()) ||
-                      p.skills?.some(s => s.toLowerCase().includes(memberSearch.toLowerCase())))
-                  )
-                  .slice(0, 10)
-                  .map(candidate => (
-                    <div
-                      key={candidate.uid}
-                      className="flex items-center justify-between px-2 py-1.5 rounded-md hover:bg-background transition-colors"
+                <div className="flex items-center gap-1 flex-shrink-0 ml-1">
+                  {isTeamLeader && !isLeader && (
+                    <button
+                      className="p-1 rounded text-muted-foreground hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
+                      title="Remove member"
+                      disabled={removingMember === memberId}
+                      onClick={() => setConfirmRemove(memberId)}
                     >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Invite search for team leader */}
+        {isTeamLeader && hackathon.status === 'open' && (
+          <div className="border rounded-lg p-3 bg-muted/30 space-y-2">
+            <p className="text-xs font-medium flex items-center gap-1.5">
+              <UserPlus className="h-3.5 w-3.5" /> Invite Teammates
+            </p>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                placeholder="Search candidates by name or skill..."
+                value={memberSearch}
+                onChange={e => setMemberSearch(e.target.value)}
+                className="pl-8 h-8 text-xs"
+              />
+            </div>
+            {memberSearch.trim() && (
+              <div className="max-h-40 overflow-y-auto space-y-1">
+                {profiles
+                  .filter(p => p.uid !== user?.uid && !team.memberIds.includes(p.uid) && (
+                    p.name.toLowerCase().includes(memberSearch.toLowerCase()) ||
+                    p.skills?.some(s => s.toLowerCase().includes(memberSearch.toLowerCase()))
+                  ))
+                  .slice(0, 6)
+                  .map(candidate => (
+                    <div key={candidate.uid} className="flex items-center justify-between p-2 rounded bg-background border text-xs">
                       <div className="flex items-center gap-2">
-                        <AvatarUpload
-                          currentAvatar={candidate.avatar || null}
-                          userName={candidate.name}
-                          userGender={candidate.gender as any}
-                          size="sm"
-                          editable={false}
-                        />
+                        <AvatarUpload currentAvatar={candidate.avatar || null} userName={candidate.name} size="sm" editable={false} />
                         <div>
-                          <p className="text-sm font-medium">{candidate.name}</p>
-                          <p className="text-xs text-muted-foreground">{candidate.skills?.slice(0, 2).join(', ')}</p>
+                          <p className="font-medium">{candidate.name}</p>
+                          <p className="text-[10px] text-muted-foreground">{candidate.skills?.slice(0, 2).join(', ')}</p>
                         </div>
                       </div>
                       <Button
                         size="sm"
-                        className="h-7 text-xs px-3"
+                        className="h-6 text-xs px-2.5"
                         disabled={invitingMember === candidate.uid}
                         onClick={() => handleInviteMember(candidate.uid)}
                       >
-                        {invitingMember === candidate.uid ? '...' : 'Invite'}
+                        Invite
                       </Button>
                     </div>
-                  ))
-                }
-                {profiles.filter(p =>
-                  p.uid !== user?.uid &&
-                  !team.memberIds.includes(p.uid) &&
-                  (memberSearch === '' ||
-                    p.name.toLowerCase().includes(memberSearch.toLowerCase()) ||
-                    p.skills?.some(s => s.toLowerCase().includes(memberSearch.toLowerCase())))
-                ).length === 0 && (
-                  <p className="text-xs text-muted-foreground text-center py-2">
-                    {memberSearch ? 'No users match your search' : 'All platform users are already in the team'}
-                  </p>
-                )}
+                  ))}
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Team Chat */}
-        <div className="glass rounded-xl p-3 h-96 flex flex-col">
-          <div className="flex items-center gap-2 mb-2">
-            <MessageSquare className="h-5 w-5 text-primary" />
-            <h3 className="text-base font-bold">Team Chat</h3>
-          </div>
-
-          {/* Messages Container - Fixed Height with Scroll */}
-          <div ref={chatContainerRef} className="flex-1 overflow-y-auto mb-2 space-y-2">
-            {loadingMessages ? (
-              <div className="flex items-center justify-center h-full">
-                <div className="text-center">
-                  <div className="flex items-center justify-center mx-auto mb-3">
-                    <img 
-                      src="/hackmateslogo-removebg-preview.png" 
-                      alt="Loading" 
-                      className="h-8 w-8 rounded-full animate-pulse"
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground">Loading chat...</p>
-                </div>
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="text-center py-6">
-                <MessageSquare className="h-10 w-10 mx-auto text-muted-foreground opacity-30 mb-2" />
-                <p className="text-xs text-muted-foreground">No messages yet. Start the conversation!</p>
-              </div>
-            ) : (
-              <>
-                {messages.map((msg) => {
-                  const isOwnMessage = msg.userId === user?.uid;
-                  
-                  return (
-                    <div key={msg.id} className={`flex gap-2 ${isOwnMessage ? 'flex-row-reverse' : ''} group`}>
-                      <div className="flex-shrink-0">
-                        <AvatarUpload
-                          currentAvatar={msg.userAvatar}
-                          userName={msg.userName || 'Unknown'}
-                          size="sm"
-                          editable={false}
-                        />
-                      </div>
-                      <div className={`flex-1 max-w-xs ${isOwnMessage ? 'text-right' : ''}`}>
-                        {!isOwnMessage && (
-                          <p className="text-xs font-semibold text-foreground mb-1 cursor-pointer hover:text-primary" 
-                            onClick={() => navigate(`/profile/${msg.userId}`)}>
-                            {msg.userName || 'Unknown User'}
-                          </p>
-                        )}
-                        <div
-                          className={`inline-block px-3 py-1 rounded-lg text-xs relative ${
-                            isOwnMessage
-                              ? 'bg-primary text-primary-foreground'
-                              : 'bg-muted text-foreground'
-                          }`}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            setContextMenu({
-                              messageId: msg.id,
-                              x: e.clientX,
-                              y: e.clientY,
-                            });
-                          }}
-                        >
-                          <p className="break-words">{msg.content}</p>
-                          <p className="text-xs opacity-70 mt-1">
-                            {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-                <div ref={messagesEndRef} />
-              </>
             )}
-          </div>
-
-          {/* Message Context Menu */}
-          {contextMenu && (
-            <MessageContextMenu
-              isOpen={!!contextMenu}
-              onClose={() => setContextMenu(null)}
-              onEdit={async (newContent) => {
-                await handleEditMessage(contextMenu.messageId, newContent);
-              }}
-              onDelete={async () => {
-                await handleDeleteMessage(contextMenu.messageId);
-              }}
-              messageContent={messages.find(m => m.id === contextMenu.messageId)?.content || ''}
-              position={{ x: contextMenu.x, y: contextMenu.y }}
-              isOwnMessage={messages.find(m => m.id === contextMenu.messageId)?.userId === user?.uid || false}
-            />
-          )}
-
-          {/* Message Input */}
-          <div className="flex gap-1 items-center flex-shrink-0">
-            <Input
-              placeholder="Message..."
-              value={messageText}
-              onChange={(e) => setMessageText(e.target.value)}
-              onKeyPress={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendMessage();
-                }
-              }}
-              disabled={sendingMessage}
-              className="flex-1 min-w-0 text-xs h-8"
-            />
-            <Button
-              onClick={handleSendMessage}
-              disabled={sendingMessage || !messageText.trim()}
-              size="sm"
-              className="gap-0 px-2 flex-shrink-0 h-8"
-            >
-              <Send className="h-3 w-3" />
-            </Button>
-          </div>
-        </div>
-
-        {/* Team Contract - Team Locked Status */}
-        <TeamContract
-          hackathonId={hackathonId || ''}
-          teamId={team.id}
-          teamMembers={team.memberIds?.map(memberId => {
-            const memberProfile = getProfileById(memberId);
-            return {
-              userId: memberId,
-              userName: memberProfile?.name || 'Unknown User',
-              userAvatar: memberProfile?.avatar || undefined,
-            };
-          }) || []}
-          committedMembers={team.committedMemberIds || []}
-          isLocked={team.isTeamLocked || false}
-          teams={hackathon?.teams || []}
-          onContractUpdate={() => {
-            // Reload hackathon data when contract is updated
-            if (hackathonId) {
-              loadTeamDetails();
-            }
-          }}
-        />
-
-        {/* Team Status Info */}
-        {hackathon.status === 'completed' && (
-          <div className="glass rounded-xl p-6 border-2 border-green-500/30 bg-green-500/5">
-            <div className="flex items-center gap-3 mb-2">
-              <Trophy className="h-6 w-6 text-green-500" />
-              <h3 className="text-xl font-bold text-green-700 dark:text-green-400">
-                Hackathon Completed! 🎉
-              </h3>
-            </div>
-            <p className="text-green-600 dark:text-green-500">
-              Great job on completing this hackathon! Rate your teammates to help them build their reliability score.
-            </p>
           </div>
         )}
       </div>
 
+      {/* ── Advanced Task Management & Tracking ───────────────────────────── */}
+      <TeamTaskManager
+        team={team}
+        isLeader={isTeamLeader}
+        onAddTask={async (task) => {
+          const res = await addTaskToTeam(hackathon?.id || hackathonId || '', team.id, task, hackathon?.teams || []);
+          if (res) loadTeamDetails(true);
+          return res;
+        }}
+        onUpdateTask={async (taskId, updates) => {
+          const res = await updateTaskInTeam(hackathon?.id || hackathonId || '', team.id, taskId, updates, hackathon?.teams || []);
+          if (res) loadTeamDetails(true);
+          return res;
+        }}
+        onDeleteTask={async (taskId) => {
+          const res = await deleteTaskFromTeam(hackathon?.id || hackathonId || '', team.id, taskId, hackathon?.teams || []);
+          if (res) loadTeamDetails(true);
+          return res;
+        }}
+        onProfileClick={(userId) => navigate(`/profile/${userId}`)}
+      />
+
+      {/* ── Embedded WhatsApp Team Chat Box ───────────────────────────────── */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-5 w-5 text-green-600" />
+            <h3 className="text-lg font-bold">Team Chat</h3>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setChatDrawerOpen(true)}
+            className="text-xs gap-1.5"
+          >
+            Open in Side Panel
+          </Button>
+        </div>
+
+        <TeamChatSection
+          messages={messages}
+          onSendMessage={sendMessage}
+          onEditMessage={editMessage}
+          onDeleteMessage={deleteMessage}
+          onProfileClick={(userId) => navigate(`/profile/${userId}`)}
+          loading={chatLoading}
+          teamLeaderId={team.leaderId}
+          teamMemberIds={team.memberIds}
+          teamName={team.name}
+        />
+      </div>
+
+      {/* ── WhatsApp Side Drawer ─────────────────────────────────────────── */}
+      <WhatsAppTeamChatDrawer
+        open={chatDrawerOpen}
+        onOpenChange={setChatDrawerOpen}
+        hackathonId={hackathon?.id || hackathonId || ''}
+        teamId={team.id}
+        teamName={team.name}
+        teamLeaderId={team.leaderId}
+        teamMemberIds={team.memberIds}
+        onProfileClick={(userId) => navigate(`/profile/${userId}`)}
+      />
+
+      {/* ── Project Setup Modal ───────────────────────────────────────────── */}
+      <TeamProjectSetupModal
+        open={projectSetupOpen}
+        onOpenChange={setProjectSetupOpen}
+        team={team}
+        isLeader={isTeamLeader}
+        onSave={async (projectData) => {
+          const success = await updateTeamProject(
+            hackathon.id,
+            team.id,
+            projectData,
+            hackathon.teams || []
+          );
+          if (success) {
+            loadTeamDetails();
+          }
+          return success;
+        }}
+      />
+
+      {/* Confirm Remove Member */}
       <ConfirmDialog
         open={!!confirmRemove}
         title="Remove Member"

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Users, Plus, UserPlus, UserMinus, Crown, X, Star, Edit, Trash2, AlertCircle, Search } from 'lucide-react';
+import { Users, Plus, UserPlus, UserMinus, Crown, X, Star, Edit, Trash2, AlertCircle, Search, MessageSquare, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -7,6 +7,9 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { AvatarUpload } from '@/components/AvatarUpload';
 import { TeamFeedbackModal } from '@/components/TeamFeedbackModal';
+import { TeamTaskManager } from '@/components/team/TeamTaskManager';
+import { WhatsAppTeamChatDrawer } from '@/components/team/WhatsAppTeamChatDrawer';
+import { TeamProjectSetupModal } from '@/components/team/TeamProjectSetupModal';
 import { HackathonTeam } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useProfiles } from '@/hooks/useProfiles';
@@ -63,7 +66,21 @@ export function TeamManagement({
 }: TeamManagementProps) {
   const { user } = useAuth();
   const { getProfileById, profiles } = useProfiles();
-  const { createTeam, leaveTeam, removeMemberFromTeam, getUserTeam, isUserInAnyTeam, updateTeam, deleteTeam, addMemberToTeam, loading } = useTeams();
+  const { 
+    createTeam, 
+    leaveTeam, 
+    removeMemberFromTeam, 
+    getUserTeam, 
+    isUserInAnyTeam, 
+    updateTeam, 
+    deleteTeam, 
+    addMemberToTeam, 
+    loading,
+    addTaskToTeam,
+    updateTaskInTeam,
+    deleteTaskFromTeam,
+    updateTeamProject,
+  } = useTeams();
   const { submitFeedback } = useTeamFeedback();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -71,6 +88,8 @@ export function TeamManagement({
   const [teamToDelete, setTeamToDelete] = useState<HackathonTeam | null>(null);
   const [teamName, setTeamName] = useState('');
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [projectSetupOpen, setProjectSetupOpen] = useState(false);
   const [techStackSearch, setTechStackSearch] = useState('');
   const [editData, setEditData] = useState({
     name: '',
@@ -278,16 +297,34 @@ export function TeamManagement({
               <Badge variant="default">Your Team</Badge>
               <h4 className="font-semibold">{userTeam.name}</h4>
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                size="sm"
+                onClick={() => setChatDrawerOpen(true)}
+                className="gap-1.5 bg-green-600 hover:bg-green-700 text-white text-xs shadow-sm h-8"
+              >
+                <div className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                <MessageSquare className="h-3.5 w-3.5" />
+                Team Chat
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setProjectSetupOpen(true)}
+                className="gap-1 h-8 text-xs"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                Project Settings
+              </Button>
               {isCreator && !isCompleted && (
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={handleOpenEditDialog}
-                  className="gap-1"
+                  className="gap-1 h-8 text-xs"
                 >
-                  <Edit className="h-4 w-4" />
-                  Edit Team
+                  <Edit className="h-3.5 w-3.5" />
+                  Edit
                 </Button>
               )}
               {isCreator && !isCompleted && (
@@ -295,10 +332,10 @@ export function TeamManagement({
                   variant="outline"
                   size="sm"
                   onClick={() => openDeleteConfirmDialog(userTeam)}
-                  className="gap-1 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
+                  className="gap-1 h-8 text-xs text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  Delete Team
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
                 </Button>
               )}
               {isCompleted && userTeam.memberIds.length > 1 && (
@@ -306,10 +343,10 @@ export function TeamManagement({
                   variant="default"
                   size="sm"
                   onClick={() => setFeedbackModalOpen(true)}
-                  className="gap-1"
+                  className="gap-1 h-8 text-xs"
                 >
-                  <Star className="h-4 w-4" />
-                  Rate Teammates
+                  <Star className="h-3.5 w-3.5" />
+                  Rate
                 </Button>
               )}
               {!isCompleted && (
@@ -318,10 +355,10 @@ export function TeamManagement({
                   size="sm"
                   onClick={() => handleLeaveTeam(userTeam.id)}
                   disabled={loading || hasUserCommittedToTeam}
-                  className="gap-1"
+                  className="gap-1 h-8 text-xs"
                 >
-                  <UserMinus className="h-4 w-4" />
-                  {hasUserCommittedToTeam ? 'Committed' : 'Leave Team'}
+                  <UserMinus className="h-3.5 w-3.5" />
+                  {hasUserCommittedToTeam ? 'Committed' : 'Leave'}
                 </Button>
               )}
             </div>
@@ -406,6 +443,30 @@ export function TeamManagement({
                 Hackathon Completed
               </Badge>
             )}
+          </div>
+
+          {/* Team Task Manager & Tracking */}
+          <div className="mt-4 pt-4 border-t border-border">
+            <TeamTaskManager
+              team={userTeam}
+              isLeader={isTeamLeader}
+              onAddTask={async (task) => {
+                const res = await addTaskToTeam(hackathonId, userTeam.id, task, teams);
+                if (res && onRefresh) onRefresh();
+                return res;
+              }}
+              onUpdateTask={async (taskId, updates) => {
+                const res = await updateTaskInTeam(hackathonId, userTeam.id, taskId, updates, teams);
+                if (res && onRefresh) onRefresh();
+                return res;
+              }}
+              onDeleteTask={async (taskId) => {
+                const res = await deleteTaskFromTeam(hackathonId, userTeam.id, taskId, teams);
+                if (res && onRefresh) onRefresh();
+                return res;
+              }}
+              onProfileClick={onProfileClick}
+            />
           </div>
           
         </div>
@@ -730,6 +791,42 @@ export function TeamManagement({
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* WhatsApp Team Chat Drawer */}
+      {userTeam && (
+        <WhatsAppTeamChatDrawer
+          open={chatDrawerOpen}
+          onOpenChange={setChatDrawerOpen}
+          hackathonId={hackathonId}
+          teamId={userTeam.id}
+          teamName={userTeam.name}
+          teamLeaderId={userTeam.leaderId}
+          teamMemberIds={userTeam.memberIds}
+          onProfileClick={onProfileClick}
+        />
+      )}
+
+      {/* Team Project Setup Modal */}
+      {userTeam && (
+        <TeamProjectSetupModal
+          open={projectSetupOpen}
+          onOpenChange={setProjectSetupOpen}
+          team={userTeam}
+          isLeader={isTeamLeader}
+          onSave={async (projectData) => {
+            const success = await updateTeamProject(
+              hackathonId,
+              userTeam.id,
+              projectData,
+              teams
+            );
+            if (success) {
+              onRefresh();
+            }
+            return success;
+          }}
+        />
+      )}
     </div>
   );
 }

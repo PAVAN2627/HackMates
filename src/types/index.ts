@@ -58,6 +58,32 @@ export interface UserProfile {
 
 export interface User extends UserProfile {}
 
+export interface TeamTask {
+  id: string;
+  title: string;
+  description?: string;
+  category: 'Frontend' | 'Backend' | 'API' | 'UI/UX' | 'Database' | 'AI/ML' | 'Testing' | 'DevOps' | 'Documentation' | 'General' | string;
+  assignedTo?: string; // User ID or empty for unassigned
+  assignedToName?: string;
+  assignedToAvatar?: string | null;
+  status: 'todo' | 'in-progress' | 'completed';
+  priority?: 'low' | 'medium' | 'high';
+  dueDate?: string;
+  createdAt: string; // ISO string
+  createdBy: string; // User ID
+  completedAt?: string;
+}
+
+export interface TeamChatAttachment {
+  type: 'image' | 'link' | 'document';
+  url?: string; // For links or direct image URLs
+  data?: string; // Base64 data for images or text snippet for documents (stored directly in Firestore)
+  content?: string; // Text snippet content for document/code
+  title?: string; // Optional title for link or snippet
+  name?: string; // Filename or link title
+  size?: number; // Size in bytes
+}
+
 export interface HackathonTeam {
   id: string;
   name: string;
@@ -67,8 +93,13 @@ export interface HackathonTeam {
   // Project Details
   projectTitle?: string;
   projectDescription?: string;
+  projectDomain?: string; // e.g., AI/ML, Web3, FinTech, HealthTech, etc.
   techStack?: string[]; // Technologies being used
   projectStatus?: 'planning' | 'in-progress' | 'completed';
+  repoUrl?: string; // GitHub / Git repo link
+  demoUrl?: string; // Live demo / Figma link
+  tasks?: TeamTask[]; // Task management
+  status?: string;
   // Team-specific commitment tracking (per-team commitment)
   committedMemberIds?: string[]; // User IDs who committed to THIS team
   isTeamLocked?: boolean; // True when all members of THIS team have committed

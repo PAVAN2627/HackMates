@@ -316,6 +316,10 @@ export function useHackathon(id: string) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     const docRef = doc(db, COLLECTIONS.HACKATHONS, id);
     const unsubscribe = onSnapshot(docRef, (docSnap) => {
       if (docSnap.exists()) {
@@ -327,6 +331,9 @@ export function useHackathon(id: string) {
           updatedAt: data.updatedAt?.toDate?.() || undefined,
         } as Hackathon);
       }
+      setLoading(false);
+    }, (error) => {
+      console.error('Error fetching hackathon:', error);
       setLoading(false);
     });
 
