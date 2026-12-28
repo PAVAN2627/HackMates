@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Trash2, Trophy, Edit, Calendar } from 'lucide-react';
+import { Trash2, Trophy, Edit, Calendar, RefreshCw } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { db, COLLECTIONS } from '@/lib/firebase';
@@ -12,10 +13,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
 export default function AdminHackathons() {
+  const { user } = useAuth();
   const [hackathons, setHackathons] = useState<any[]>([]);
   const [upcoming, setUpcoming] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingUpcoming, setLoadingUpcoming] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
   // Edit Upcoming Hackathon State
   const [editingUpcoming, setEditingUpcoming] = useState<any>(null);
@@ -30,6 +33,12 @@ export default function AdminHackathons() {
   });
   const [saving, setSaving] = useState(false);
 
+  const loadUpcoming = async () => {
+    const snap = await getDocs(query(collection(db, COLLECTIONS.UPCOMING_HACKATHONS), orderBy('createdAt', 'desc')));
+    setUpcoming(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    setLoadingUpcoming(false);
+  };
+
   useEffect(() => {
     getDocs(query(collection(db, 'hackathons'), orderBy('createdAt', 'desc')))
       .then(snap => {
@@ -37,12 +46,35 @@ export default function AdminHackathons() {
         setLoading(false);
       });
       
-    getDocs(query(collection(db, COLLECTIONS.UPCOMING_HACKATHONS), orderBy('createdAt', 'desc')))
-      .then(snap => {
-        setUpcoming(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        setLoadingUpcoming(false);
-      });
+    loadUpcoming();
   }, []);
+
+  const handleSyncFromGoogle = async () => {
+    if (!user) return;
+    setSyncing(true);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/sync-upcoming-hackathons', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Sync failed');
+      toast({
+        title: 'Google Sync Complete',
+        description: `Added ${data.added} new upcoming hackathon(s) (${data.skipped} skipped).`,
+      });
+      await loadUpcoming();
+    } catch (err: any) {
+      toast({
+        title: 'Google Sync Failed',
+        variant: 'destructive',
+        description: err.message || 'Failed to sync hackathons from Google',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleDelete = async (h: any) => {
     if (!confirm(`Delete "${h.title}"? This cannot be undone.`)) return;
@@ -155,6 +187,12 @@ export default function AdminHackathons() {
         </TabsContent>
 
         <TabsContent value="upcoming" className="space-y-4">
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" onClick={handleSyncFromGoogle} disabled={syncing} className="gap-2">
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Syncing from Google...' : 'Sync from Google'}
+            </Button>
+          </div>
           {loadingUpcoming ? (
             <div className="text-slate-400 text-center py-12">Loading...</div>
           ) : upcoming.length === 0 ? (

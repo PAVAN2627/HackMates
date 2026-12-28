@@ -6,7 +6,7 @@ import { collection, query, orderBy, onSnapshot, deleteDoc, doc, updateDoc } fro
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Calendar, Plus, MapPin, ExternalLink, Trash2, Edit, Clock, Mail, Tag } from 'lucide-react';
+import { Calendar, Plus, MapPin, ExternalLink, Trash2, Edit, Clock, Mail, Tag, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { PostUpcomingDialog, HACKATHON_THEMES } from '@/components/PostUpcomingDialog';
 
@@ -30,9 +30,10 @@ interface UpcomingHackathon {
 }
 
 export default function UpcomingHackathons() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading } = useAuth();
   const [ads, setAds] = useState<UpcomingHackathon[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [postOpen, setPostOpen] = useState(false);
   const [editData, setEditData] = useState<any>(null);
 
@@ -84,6 +85,25 @@ export default function UpcomingHackathons() {
     } catch (e: any) { toast.error(e.message); }
   };
 
+  const handleSyncFromGoogle = async () => {
+    if (!user) return;
+    setSyncing(true);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/sync-upcoming-hackathons', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Sync failed');
+      toast.success(`Synced! Added ${data.added} new upcoming hackathon(s) (${data.skipped} skipped).`);
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to sync hackathons from Google');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   if (authLoading) return <div className="flex items-center justify-center min-h-[50vh]"><div className="animate-pulse text-primary">Loading...</div></div>;
   if (!user) return <Navigate to="/auth" replace />;
 
@@ -129,10 +149,18 @@ export default function UpcomingHackathons() {
           </h1>
           <p className="text-muted-foreground mt-1 text-sm">External hackathons advertised by the community</p>        </div>
 
-        {/* Post Button */}
-        <Button className="flex items-center gap-2" onClick={() => { setEditData(null); setPostOpen(true); }}>
-          <Plus className="h-4 w-4" /> Post Advertisement
-        </Button>
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {profile?.isAdmin && (
+            <Button variant="outline" className="flex items-center gap-2" onClick={handleSyncFromGoogle} disabled={syncing}>
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Syncing...' : 'Sync from Google'}
+            </Button>
+          )}
+          <Button className="flex items-center gap-2" onClick={() => { setEditData(null); setPostOpen(true); }}>
+            <Plus className="h-4 w-4" /> Post Advertisement
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -214,7 +242,7 @@ export default function UpcomingHackathons() {
                   <span className="text-xs text-primary font-medium cursor-pointer hover:underline" onClick={() => { setSelectedAd(ad); setExpanded(false); }}>
                     View Details →
                   </span>
-                  {ad.creatorId === user.uid && (
+                  {(ad.creatorId === user.uid || profile?.isAdmin) && (
                     <div className="flex gap-1.5">
                       <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => handleEdit(ad)}>
                         <Edit className="w-3 h-3 mr-1" /> Edit
@@ -314,7 +342,7 @@ export default function UpcomingHackathons() {
                   </a>
                 )}
 
-                {selectedAd.creatorId === user.uid && (
+                {(selectedAd.creatorId === user.uid || profile?.isAdmin) && (
                   <div className="flex gap-2 pt-2 border-t border-border">
                     <Button variant="outline" size="sm" className="flex-1" onClick={() => { setSelectedAd(null); handleEdit(selectedAd); }}>
                       <Edit className="w-4 h-4 mr-2" /> Edit
