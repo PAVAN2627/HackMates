@@ -63,13 +63,27 @@ async function searchWithSerpApi(apiKey: string): Promise<SearchItem[]> {
   const year = new Date().getFullYear();
   const nextYear = year + 1;
   const queries = [
-    `hackathon registration open ${nextYear} India`,
-    `site:devpost.com hackathon ${nextYear} register`,
+    `site:devpost.com -inurl:/hackathons -inurl:/software hackathon ${year} OR ${nextYear}`,
     `site:unstop.com/hackathons ${year} OR ${nextYear}`,
+    `site:hack2skill.com/hack ${year} OR ${nextYear}`,
+    `site:devfolio.co -inurl:devfolio.co/hackathons hackathon ${year} OR ${nextYear}`,
   ];
 
+  const isGenericDirectory = (link: string) => {
+    try {
+      const u = new URL(link);
+      const path = u.pathname.replace(/\/+$/, '');
+      if (!path) {
+        return ['devpost.com', 'www.devpost.com', 'devfolio.co', 'www.devfolio.co', 'unstop.com', 'www.unstop.com', 'hack2skill.com', 'www.hack2skill.com'].includes(u.hostname);
+      }
+      return ['/hackathons', '/hackathons/open', '/hackathons/past', '/software'].includes(path);
+    } catch {
+      return true;
+    }
+  };
+
+  const perQueryBuckets: SearchItem[][] = [];
   const seenUrls = new Set<string>();
-  const results: SearchItem[] = [];
 
   for (const q of queries) {
     const url = new URL('https://serpapi.com/search.json');
@@ -86,17 +100,28 @@ async function searchWithSerpApi(apiKey: string): Promise<SearchItem[]> {
     }
 
     const data = await resp.json();
+    const bucket: SearchItem[] = [];
     for (const item of data.organic_results || []) {
       const link = String(item.link || '').split('#')[0].trim();
-      if (!link || seenUrls.has(link)) continue;
+      if (!link || seenUrls.has(link) || isGenericDirectory(link)) continue;
       seenUrls.add(link);
 
-      results.push({
+      bucket.push({
         title: String(item.title || ''),
         link,
         snippet: String(item.snippet || ''),
         ogImage: String(item.thumbnail || ''),
       });
+    }
+    perQueryBuckets.push(bucket);
+  }
+
+  // Round-robin interleave so every sync gets a balanced mix from Devpost, Unstop, Hack2Skill, and Devfolio
+  const results: SearchItem[] = [];
+  const maxLen = Math.max(0, ...perQueryBuckets.map((b) => b.length));
+  for (let i = 0; i < maxLen; i++) {
+    for (const bucket of perQueryBuckets) {
+      if (bucket[i]) results.push(bucket[i]);
     }
   }
 
