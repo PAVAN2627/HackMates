@@ -37,8 +37,8 @@ export function useProfiles() {
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
           
-          // Ensure we have required fields, exclude admin accounts
-          if (data.name && data.email && !data.isAdmin) {
+          // Ensure we have required fields, exclude admin and blocked accounts
+          if (data.name && data.email && !data.isAdmin && !data.isBlocked) {
             profilesData.push({
               id: docSnap.id,
               uid: docSnap.id,
